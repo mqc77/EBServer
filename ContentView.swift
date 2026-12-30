@@ -70,6 +70,7 @@ struct ContentView: View {
               Button("删除", role: .destructive) { removing = true }
             }
           }
+          AccessView(server: original).id(original.id)
           Section("命令行") {
             HStack {
               Text("eb-server test " + original.id).font(.body.monospaced()).textSelection(.enabled)

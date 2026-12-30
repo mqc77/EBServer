@@ -3,13 +3,13 @@
 <p align="center">A native macOS SSH manager for people and AI agents.</p>
 <p align="center"><a href="https://github.com/mqc77/EBServer/releases/latest">下载 macOS 通用版</a> · <a href="#quick-start">Quick start</a> · <a href="SECURITY.md">安全说明</a> · MIT</p>
 
-在 Mac 上保存一次 SSH 连接，就能在图形界面、终端和支持 MCP 的 AI 客户端里用同一个代号访问它。比如把测试机命名为 `lab`，然后让 AI “检查 lab 是否能连接，确认后运行 uptime”。
+在 Mac 上保存一次 SSH 连接，就能在图形界面、终端和支持 MCP 的 AI 客户端里用同一个代号访问它。比如把测试机命名为 `lab`，然后让 AI “检查 lab 是否能连接，运行 uptime”。
 
 | 入口 | 可以做什么 |
 | --- | --- |
 | SwiftUI 应用 | 搜索、新增和编辑服务器，测试 SSH 连接，批量加密迁移 |
 | 命令行 | 列出代号、测试连接、执行非交互命令 |
-| MCP | 列出代号和名称、测试连接、逐次确认远程命令 |
+| MCP | 列出代号和名称、测试连接、按服务器分级授权 |
 
 ## 开始使用
 
@@ -58,7 +58,7 @@ claude mcp get eb-server
 
 1. “只调用 EBServer 的 server_list，列出可用服务器，不读取本地文件。” 应只返回名称和代号。
 2. “调用 server_test 测试 lab，不执行其他操作。” 预期返回连接成功。
-3. “通过 server_exec 在 lab 上运行 uptime，禁止改用 Shell。” 核对 Mac 上的目标账号和命令，批准后检查退出码与结果。
+3. “通过 server_exec 在 lab 上运行 date -u，禁止改用 Shell。” 核对 Mac 上的目标账号和命令，批准后检查退出码与结果。
 
 工具未出现时检查客户端的 MCP 状态及可执行文件路径。列表为空时确认客户端与图形界面指向同一安装版本。连接失败时先在应用中测试并核对网络、主机指纹和密码认证。远程容器或云端 Agent 无法直接使用这个本机路径。
 
@@ -72,9 +72,24 @@ claude mcp get eb-server
 | --- | --- | --- |
 | server_list | 无 | 只返回名称和代号 |
 | server_test | id | 通过 SSH 执行 true 验证登录 |
-| server_exec | id, command | 本机弹窗确认后执行，单行最多 500 字节，返回前 32 KiB |
+| server_exec | id, command | 按本机策略执行，单行最多 500 字节，返回前 32 KiB |
 
-**请逐条核对命令。** 输出会传给 AI 客户端，工具不会自动删除输出中的敏感信息。拥有本机 Shell 权限的程序可以直接使用 CLI，CLI 不经过 MCP 确认框。
+**请逐条核对命令。** 输出会传给 AI 客户端，工具不会自动删除输出中的敏感信息。CLI 与 MCP 使用相同授权策略。
+
+## 每台服务器的授权设置
+
+在服务器详情的「远程命令授权」中选择模式。**升级后默认启用智能模式**，所有连接到本机同一版本的客户端和 CLI 共享授权。需要保持逐次询问时，先选择严格模式，再连接客户端。
+
+| 模式 | 基础查询及连接测试 | 指定容器或服务的日志 |
+| --- | --- | --- |
+| 智能 | 自动允许 | 首次可选仅一次或 30 分钟 |
+| 严格 | 每次确认 | 每次确认 |
+| 临时授权 | 首次确认后可限时复用 | 每个服务单独确认，可选 5、15、30 分钟 |
+
+- 基础查询按整条命令匹配，例如 `uptime`、`df -h /`、`free -h`、`docker ps` 和 `docker stats --no-stream`。容器列表省略启动参数。
+- 日志限时授权仅匹配 `docker logs --tail 100 web` 或 `docker compose logs --tail 100 web` 形式，范围为 1–200 行。两种命令分别授权。不会自动续期，切换模式、修改时长或编辑服务器会撤销旧授权。点击「撤销全部临时授权」可阻止后续复用，已启动的任务不会被终止。
+- 其他命令逐次确认。常见删除、权限更改等高风险命令单独警示。常见敏感输入（如读取 .env）直接拒绝。关键词不能识别所有 shell 行为。不要批准不明命令，日志和命令输出不会自动脱敏。
+- MCP、CLI 和客户端自身审批是不同层次。客户端批准不替代生产变更授权。仅使用可信客户端，远端账号应按最小权限配置。升级或重签可能触发系统钥匙串授权。重启已有 MCP 会话后新版生效。
 
 ## 在终端使用
 
@@ -91,13 +106,14 @@ EB=/Applications/EBServer.app/Contents/MacOS/EBServer
 
 ## Quick start
 
-Install the universal DMG on macOS 14 or newer, or build with Xcode Command Line Tools. The downloadable app is ad hoc signed and has not been notarized. Verify your SSH host fingerprint in Terminal, then add a password-based connection in the Chinese-language app. Use its alias with the CLI or register the stdio MCP server using the command above. MCP command execution requires local approval. CLI execution does not. Command output is returned without redaction.
+Install the universal DMG on macOS 14 or newer, or build with Xcode Command Line Tools. The downloadable app is ad hoc signed and has not been notarized. Verify your SSH host fingerprint in Terminal, then add a password-based connection in the Chinese-language app. Use its alias with the CLI or register the stdio MCP server using the command above. MCP and CLI share a per-server policy. Smart mode automatically permits fixed diagnostic commands. Strict mode prompts every time. Temporary grants are scoped and revocable. Command output is returned without redaction.
 
 ## 本地构建与验证
 
 ```sh
 ./script/build.sh
 ./script/roundtrip.sh
+./script/access.sh
 ./script/check.sh
 open build/EBServer.app
 # 打包通用 DMG 和 SHA256SUMS

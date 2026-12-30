@@ -5,5 +5,5 @@ Please report security issues privately through [GitHub Security Advisories](htt
 - The login Keychain stores each connection as a generic password item. Alias and display name are visible metadata. The app explicitly disables item synchronization.
 - Encrypted exports use AES-256-GCM with a random 16-byte salt and PBKDF2-HMAC-SHA256 (600,000 iterations). Keep the passphrase separate. Anyone with both can recover the entire inventory.
 - SSH requires a trusted host key. Passwords are passed to Expect through a pipe. Do not put secrets in remote commands or arguments.
-- Only connect trusted MCP clients. Test calls initiate network connections. Command approval applies to the MCP tool only. Local processes with shell access can invoke the CLI directly. Use a least-privileged remote account.
+- Only connect trusted MCP clients. Test calls initiate network connections. MCP and CLI share grants for the same local user. Smart mode permits exact diagnostic commands without a prompt. Log access can be granted per service for up to 30 minutes. Use strict mode for untrusted contexts. Local processes with file access can change policy files. Keyword checks are not a sandbox. Use a least-privileged remote account.
 - Command output is untrusted, may contain secrets and may be sent to a model. A timeout does not guarantee the remote process stopped.

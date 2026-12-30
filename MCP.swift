@@ -19,7 +19,10 @@ enum MCP {
     let tools = [
       tool("server_list", "列出本机服务器名称和代号，不返回连接凭据。", []),
       tool("server_test", "按代号测试 SSH 连接。", ["id"]),
-      tool("server_exec", "向本机用户申请执行单条 SSH 命令。仅用于已授权操作，禁止读取凭据。输出可能含敏感数据。", ["id", "command"]),
+      tool(
+        "server_exec",
+        "按本机策略执行单条 SSH 命令。智能模式支持 uptime、free -h、df -h、docker ps、docker stats --no-stream 等精确查询。日志用 docker logs --tail 100 容器名。仅用于已授权操作，禁止读取凭据。输出可能含敏感数据。",
+        ["id", "command"]),
     ]
     while let line = readLine() {
       guard let req = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? Object,
@@ -39,7 +42,7 @@ enum MCP {
         result = [
           "protocolVersion": ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"].contains(
             version) ? version : "2025-06-18", "capabilities": ["tools": Object()],
-          "serverInfo": ["name": "eb-server", "version": "1.2.0"],
+          "serverInfo": ["name": "eb-server", "version": "1.3.0"],
         ]
       case "ping": break
       case "tools/list": result = ["tools": tools]
@@ -54,7 +57,9 @@ enum MCP {
                 withJSONObject: Vault.list().map { ["id": $0.id, "name": $0.name] }), as: UTF8.self)
           case "server_test":
             guard let key = args["id"] else { throw Problem("缺少代号") }
-            _ = try SSH.run(key)
+            let server = try Vault.read(key)
+            _ = try Approval.request(server, nil)
+            _ = try SSH.start(server, command: nil)
             text = "连接成功"
           case "server_exec":
             guard let key = args["id"], let cmd = args["command"], !cmd.isEmpty,
@@ -67,19 +72,10 @@ enum MCP {
               })
             else { throw Problem("仅支持单行命令，最多 500 字节") }
             let s = try Vault.read(key)
-            let app = NSApplication.shared
-            app.setActivationPolicy(.accessory)
-            app.activate(ignoringOtherApps: true)
-            let alert = NSAlert()
-            alert.messageText = "允许 AI 在「\(s.name)」执行远程命令？"
-            alert.informativeText =
-              "\(s.user)@\(s.host):\(s.port)\n\n\(cmd)\n\n输出将返回 AI。请确认完整命令和数据范围。"
-            alert.addButton(withTitle: "拒绝")
-            alert.addButton(withTitle: "仅允许这一次")
-            guard alert.runModal() == .alertSecondButtonReturn else { throw Problem("本机未批准") }
+            let authorized = try Approval.request(s, cmd)
             var data = Data()
             var truncated = false
-            let status = try SSH.start(s, command: cmd) { d in
+            let status = try SSH.start(s, command: authorized) { d in
               let room = 32768 - data.count
               data.append(d.prefix(room))
               if d.count > room { truncated = true }

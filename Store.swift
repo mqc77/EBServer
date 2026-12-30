@@ -21,10 +21,11 @@ struct Server: Equatable, Codable, Identifiable, Sendable {
   }
 }
 enum Vault {
+  static let service = "io.github.mqc77.ebserver.ssh"
   static func query(_ id: String? = nil) -> [String: Any] {
     var q: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "io.github.mqc77.ebserver.ssh", kSecAttrSynchronizable as String: false,
+      kSecAttrService as String: service, kSecAttrSynchronizable as String: false,
     ]
     if let id { q[kSecAttrAccount as String] = id }
     return q
@@ -62,10 +63,15 @@ enum Vault {
       kSecAttrLabel as String: s.name, kSecValueData as String: try JSONEncoder().encode(s),
     ]
     let q = query(s.id)
+    _ = try Access.transaction(s) { $0.revoke() }
     try check(
       edit
         ? SecItemUpdate(q as CFDictionary, values as CFDictionary)
         : SecItemAdd(q.merging(values) { _, b in b } as CFDictionary, nil))
   }
-  static func remove(_ id: String) throws { try check(SecItemDelete(query(id) as CFDictionary)) }
+  static func remove(_ id: String) throws {
+    let s = try read(id)
+    _ = try Access.transaction(s) { $0.revoke() }
+    try check(SecItemDelete(query(id) as CFDictionary))
+  }
 }

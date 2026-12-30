@@ -10,9 +10,13 @@ import SwiftUI
         case "mcp": MCP.run()
         case "list": for s in try Vault.list() { print(s.id, s.name) }
         case "test" where a.count == 3:
-          _ = try SSH.run(a[2])
+          let server = try Vault.read(a[2])
+          _ = try Approval.request(server, nil)
+          _ = try SSH.start(server, command: nil)
           print("连接成功")
-        case "exec" where a.count == 4: exit(try SSH.run(a[2], command: a[3]))
+        case "exec" where a.count == 4:
+          let server = try Vault.read(a[2])
+          exit(try SSH.start(server, command: Approval.request(server, a[3])))
         default: throw Problem("eb-server mcp | list | test 代号 | exec 代号 '远端命令'")
         }
         exit(0)
