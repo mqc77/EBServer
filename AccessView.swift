@@ -3,6 +3,7 @@ import SwiftUI
 struct AccessView: View {
   let server: Server
   @ViewState var state: Access?
+  @ViewState var directory = ""
   @ViewState var failure = ""
   var body: some View {
     Section("远程命令授权 · MCP 与 CLI") {
@@ -22,11 +23,28 @@ struct AccessView: View {
           ForEach(Access.Mode.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
         }.pickerStyle(.segmented)
         Text(
-          a.mode == .strict
-            ? "每次请求均需确认，不复用授权。"
-            : a.mode == .smart
-              ? "基础查询免确认。日志按容器或服务授权 30 分钟，其他操作逐次确认。" : "基础查询和各服务日志分别申请限时授权。其他操作逐次确认。"
+          a.mode == .trusted
+            ? "允许本机 MCP 客户端直接查询、读取有限日志并执行指定容器运维任务。对话确认由 Agent 负责。只连接可信客户端。"
+            : a.mode == .strict
+              ? "每次请求均需确认，不复用授权。"
+              : a.mode == .smart
+                ? "基础查询免确认。日志按容器或服务授权 30 分钟，其他操作逐次确认。" : "基础查询和各服务日志分别申请限时授权。其他操作逐次确认。"
         ).foregroundStyle(.secondary)
+        if a.mode == .trusted {
+          HStack {
+            TextField("可信 Compose 目录", text: $directory, prompt: Text("留空禁用更新任务"))
+            Button("保存") {
+              change {
+                $0.deployDirectory = directory.isEmpty ? nil : directory
+                $0.revoke()
+              }
+            }.disabled(
+              (!directory.isEmpty && !ServerTask.validDirectory(directory))
+                || directory == (a.deployDirectory ?? ""))
+          }.onAppear { directory = a.deployDirectory ?? "" }
+          Text("仅允许 /opt、/srv 或 /usr/local/docker 下的可信项目，目录内须有 docker-compose.yml。").font(.caption)
+            .foregroundStyle(.secondary)
+        }
         if a.mode == .temporary {
           Picker(
             "有效期",
@@ -51,7 +69,12 @@ struct AccessView: View {
               }
             }
           }
-          Button("撤销全部临时授权") { change { $0.revoke() } }
+          Button(a.mode == .trusted ? "停止后续任务并切换到严格模式" : "撤销全部临时授权") {
+            change {
+              if $0.mode == .trusted { $0.mode = .strict }
+              $0.revoke()
+            }
+          }
         }
       }
       if !failure.isEmpty { Text(failure).foregroundStyle(.red) }

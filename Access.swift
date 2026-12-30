@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 enum Operation: Equatable {
-  case metrics
+  case metrics, diagnostic
   case logs(String)
   case manual, dangerous, blocked
   static let metricsCommands: Set<String> = [
@@ -36,6 +36,16 @@ enum Operation: Equatable {
     ) {
       return .logs((fields.1 == nil ? "docker:" : "compose:") + fields.3)
     }
+    if [
+      "date", "date -u", "hostname", "uname -a", "ss -lnt", "ss -lntu", "ip -br addr", "ip route",
+      "ps -eo pid,comm,%cpu,%mem", "docker images", "docker volume ls", "docker network ls",
+      "cat /etc/os-release", "ls", "ls -l", "ls /opt", "ls /srv", "ls /var/log",
+      "ls /usr/local/docker",
+    ].contains(command)
+      || (command.hasPrefix("ls -l ") && ServerTask.validDirectory(String(command.dropFirst(6))))
+    {
+      return .diagnostic
+    }
     if lower.contains(
       #/\b(rm|rmdir|delete|truncate|drop|purge|prune|destroy|migrate|migration|flyway|grant|revoke|chmod|chown|chgrp|mkfs|shred|dd|shutdown|reboot|alter|sudo)\b/#
     ) {
@@ -62,16 +72,24 @@ enum Operation: Equatable {
 }
 struct Access: Codable, Equatable {
   enum Mode: String, Codable, CaseIterable {
+    case trusted = "信任 Agent"
     case smart = "智能"
     case strict = "严格"
     case temporary = "临时授权"
   }
   var mode = Mode.smart
+  var deployDirectory: String?
   var minutes = 30
   var revision = UUID()
   var grants = [String: Date]()
   var target = ""
   func permits(_ op: Operation, at now: Date = Date()) -> Bool {
+    if mode == .trusted {
+      switch op {
+      case .metrics, .diagnostic, .logs: return true
+      default: return false
+      }
+    }
     guard mode != .strict, let scope = op.scope else { return false }
     if mode == .smart && op == .metrics { return true }
     guard let until = grants[scope] else { return false }
@@ -120,6 +138,8 @@ struct Access: Codable, Equatable {
     let before = a
     if a.target != target {
       a.revoke()
+      a.mode = .strict
+      a.deployDirectory = nil
       a.target = target
     }
     try update(&a)

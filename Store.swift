@@ -71,7 +71,11 @@ enum Vault {
   }
   static func remove(_ id: String) throws {
     let s = try read(id)
-    _ = try Access.transaction(s) { $0.revoke() }
+    _ = try Access.transaction(s) {
+      $0.revoke()
+      $0.mode = .strict
+      $0.deployDirectory = nil
+    }
     try check(SecItemDelete(query(id) as CFDictionary))
   }
 }

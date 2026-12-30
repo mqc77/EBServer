@@ -16,7 +16,13 @@ import SwiftUI
           print("连接成功")
         case "exec" where a.count == 4:
           let server = try Vault.read(a[2])
-          exit(try SSH.start(server, command: Approval.request(server, a[3])))
+          let cmd = try Approval.request(server, a[3])
+          if case .logs = Operation.classify(cmd) {
+            let (status, output) = try RemoteResult.execute(server, cmd)
+            print(output)
+            exit(status)
+          }
+          exit(try SSH.start(server, command: cmd))
         default: throw Problem("eb-server mcp | list | test 代号 | exec 代号 '远端命令'")
         }
         exit(0)

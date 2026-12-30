@@ -16,7 +16,18 @@ enum MCP {
     ]
   }
   @MainActor static func run() {
+    var taskTool = tool(
+      "server_task",
+      "仅在信任 Agent 模式使用。必须先在对话中说明目标、影响和回滚方案并获得用户明确确认。单个容器 start/restart/stop 时 directory 填空字符串。compose_update 填已配置的可信部署目录绝对路径和单个服务名，依次备份编排文件及镜像 ID、拉取、更新和核对运行状态。不得用于迁移、权限变更或可能自动执行这些操作的服务。先核对镜像和启动行为，失败禁止自动重试。",
+      ["id", "action", "target", "directory"])
+    var schema = taskTool["inputSchema"] as! Object
+    var props = schema["properties"] as! Object
+    props["action"] =
+      ["type": "string", "enum": ["start", "restart", "stop", "compose_update"]] as Object
+    schema["properties"] = props
+    taskTool["inputSchema"] = schema
     let tools = [
+      taskTool,
       tool("server_list", "列出本机服务器名称和代号，不返回连接凭据。", []),
       tool("server_test", "按代号测试 SSH 连接。", ["id"]),
       tool(
@@ -42,7 +53,7 @@ enum MCP {
         result = [
           "protocolVersion": ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"].contains(
             version) ? version : "2025-06-18", "capabilities": ["tools": Object()],
-          "serverInfo": ["name": "eb-server", "version": "1.3.0"],
+          "serverInfo": ["name": "eb-server", "version": "1.4.0"],
         ]
       case "ping": break
       case "tools/list": result = ["tools": tools]
@@ -61,6 +72,18 @@ enum MCP {
             _ = try Approval.request(server, nil)
             _ = try SSH.start(server, command: nil)
             text = "连接成功"
+          case "server_task":
+            guard let key = args["id"], let action = args["action"], let target = args["target"],
+              let directory = args["directory"], args.count == 4
+            else { throw Problem("需要 id、action、target 和 directory") }
+            let task = try ServerTask(action: action, target: target, directory: directory)
+            let s = try Vault.read(key)
+            text = try task.run(
+              initial: Access.transaction(s),
+              check: {
+                guard try Vault.read(key) == s else { throw Problem("连接已变更") }
+                return try Access.transaction(s)
+              }, perform: { try RemoteResult.execute(s, $0) })
           case "server_exec":
             guard let key = args["id"], let cmd = args["command"], !cmd.isEmpty,
               cmd.utf8.count <= 500,
@@ -73,16 +96,8 @@ enum MCP {
             else { throw Problem("仅支持单行命令，最多 500 字节") }
             let s = try Vault.read(key)
             let authorized = try Approval.request(s, cmd)
-            var data = Data()
-            var truncated = false
-            let status = try SSH.start(s, command: authorized) { d in
-              let room = 32768 - data.count
-              data.append(d.prefix(room))
-              if d.count > room { truncated = true }
-            }
-            text =
-              "退出码 \(status)\n" + String(decoding: data, as: UTF8.self)
-              + (truncated ? "\n输出已截断" : "")
+            let (status, output) = try RemoteResult.execute(s, authorized)
+            text = "退出码 \(status)\n" + output
           default:
             fail(-32602)
             continue

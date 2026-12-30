@@ -72,24 +72,47 @@ claude mcp get eb-server
 | --- | --- | --- |
 | server_list | 无 | 只返回名称和代号 |
 | server_test | id | 通过 SSH 执行 true 验证登录 |
+| server_task | id, action, target, directory | 仅信任 Agent 模式下的固定运维流程 |
 | server_exec | id, command | 按本机策略执行，单行最多 500 字节，返回前 32 KiB |
 
-**请逐条核对命令。** 输出会传给 AI 客户端，工具不会自动删除输出中的敏感信息。CLI 与 MCP 使用相同授权策略。
+**请逐条核对命令。** 输出会传给 AI 客户端，内置过滤仅隐藏常见敏感行，不能保证完整脱敏。CLI 与 MCP 使用相同授权策略。
 
 ## 每台服务器的授权设置
 
-在服务器详情的「远程命令授权」中选择模式。**升级后默认启用智能模式**，所有连接到本机同一版本的客户端和 CLI 共享授权。需要保持逐次询问时，先选择严格模式，再连接客户端。
+在服务器详情的「远程命令授权」中选择模式。**新安装默认智能模式，已有选择保留**，所有连接到本机同一版本的客户端和 CLI 共享授权。需要保持逐次询问时，先选择严格模式，再连接客户端。
 
 | 模式 | 基础查询及连接测试 | 指定容器或服务的日志 |
 | --- | --- | --- |
+| 信任 Agent | 自动允许，另含部分诊断和目录查询 | 限定格式自动允许 |
 | 智能 | 自动允许 | 首次可选仅一次或 30 分钟 |
 | 严格 | 每次确认 | 每次确认 |
 | 临时授权 | 首次确认后可限时复用 | 每个服务单独确认，可选 5、15、30 分钟 |
 
 - 基础查询按整条命令匹配，例如 `uptime`、`df -h /`、`free -h`、`docker ps` 和 `docker stats --no-stream`。容器列表省略启动参数。
 - 日志限时授权仅匹配 `docker logs --tail 100 web` 或 `docker compose logs --tail 100 web` 形式，范围为 1–200 行。两种命令分别授权。不会自动续期，切换模式、修改时长或编辑服务器会撤销旧授权。点击「撤销全部临时授权」可阻止后续复用，已启动的任务不会被终止。
-- 其他命令逐次确认。常见删除、权限更改等高风险命令单独警示。常见敏感输入（如读取 .env）直接拒绝。关键词不能识别所有 shell 行为。不要批准不明命令，日志和命令输出不会自动脱敏。
+- 其他命令逐次确认。常见删除、权限更改等高风险命令单独警示。常见敏感输入（如读取 .env）直接拒绝。关键词不能识别所有 shell 行为。不要批准不明命令，日志仍可能包含敏感信息。
 - MCP、CLI 和客户端自身审批是不同层次。客户端批准不替代生产变更授权。仅使用可信客户端，远端账号应按最小权限配置。升级或重签可能触发系统钥匙串授权。重启已有 MCP 会话后新版生效。
+
+### 信任 Agent 与一次性任务
+
+只对可信客户端启用。EBServer 无法核实用户是否已在聊天中确认。**同一账户下能启动该 MCP 的客户端均可直接调用任务**。先让 Agent 说明目标、影响和回滚方式，获得明确同意后再执行。客户端自身是否弹窗由其配置决定。不能接受这种信任范围时请用严格或智能模式。
+
+- `server_exec` 支持基础查询、限定的日志和诊断命令，例如 `date -u`、`ss -lnt`、`ps -eo pid,comm,%cpu,%mem`、`ls /var/log`、`ls -l /opt/demo`。任意拼接命令、写文件及批量删除不享受免确认。
+- `server_task` 只接受下表中的固定流程。每次调用仅处理一台服务器的一个目标，不创建可复用授权。任务只能通过 MCP 发起。切换到严格模式可停止后续步骤，已发送的命令可能仍在执行。失败时先核实远端状态，禁止自动重试。
+- 可信 Compose 目录必须在服务器详情中保存，位于 /opt、/srv 或 /usr/local/docker 下，使用 docker-compose.yml。保存的目录覆盖该项目的所有服务，切出信任模式后暂停使用，切回时保留原路径。只选择维护者可写的目录，先确认编排文件、镜像来源、服务依赖和启动行为。涉及自动迁移、权限变更或删除数据时不得使用批量任务。
+
+| action | target | directory | 固定步骤 |
+| --- | --- | --- | --- |
+| start / stop / restart | 完整容器名 | 空字符串 | 核对名称、执行操作、检查运行状态 |
+| compose_update | 单个已运行的服务名 | 已保存的可信绝对目录 | 备份编排文件和旧镜像 ID、拉取镜像、更新单个服务、检查运行状态 |
+
+例如，用户确认后可让 Agent 发送以下参数给 server_task。
+
+```json
+{"id":"lab","action":"restart","target":"demo-web","directory":""}
+```
+
+Compose 备份写入项目下独立的 .eb-backup.* 目录，不含数据卷、环境文件或镜像本体。检查 Running 不能证明新版本已生效或业务健康，请另行验证。任务建议给客户端配置 600 秒工具超时；单步 SSH 超时仍然有效。
 
 ## 在终端使用
 
@@ -106,7 +129,7 @@ EB=/Applications/EBServer.app/Contents/MacOS/EBServer
 
 ## Quick start
 
-Install the universal DMG on macOS 14 or newer, or build with Xcode Command Line Tools. The downloadable app is ad hoc signed and has not been notarized. Verify your SSH host fingerprint in Terminal, then add a password-based connection in the Chinese-language app. Use its alias with the CLI or register the stdio MCP server using the command above. MCP and CLI share a per-server policy. Smart mode automatically permits fixed diagnostic commands. Strict mode prompts every time. Temporary grants are scoped and revocable. Command output is returned without redaction.
+Install the universal DMG on macOS 14 or newer, or build with Xcode Command Line Tools. The downloadable app is ad hoc signed and has not been notarized. Verify your SSH host fingerprint in Terminal, then add a password-based connection in the Chinese-language app. Use its alias with the CLI or register the stdio MCP server using the command above. MCP and CLI share a per-server policy. Smart mode automatically permits fixed diagnostic commands. Strict mode prompts every time. Temporary grants are scoped and revocable. Trusted Agent mode lets local MCP clients run fixed maintenance workflows without a second prompt. Chat consent is enforced by the agent, not the app. Output filtering is best effort.
 
 ## 本地构建与验证
 
